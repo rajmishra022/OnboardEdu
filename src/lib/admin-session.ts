@@ -85,3 +85,62 @@ export function verifyAdminSessionToken(token: string): AdminTokenPayload | null
     return null;
   }
 }
+
+export interface StudentTokenPayload {
+  sub: string;
+  email: string;
+  role: 'student' | 'admin';
+  exp: number;
+}
+
+export function issueStudentSessionToken(uid: string, email: string, role: 'student' | 'admin' = 'student'): string {
+  const payload: StudentTokenPayload = {
+    sub: uid,
+    email,
+    role,
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `stu.${encoded}.${sig}`;
+}
+
+export function verifyStudentSessionToken(token: string): StudentTokenPayload | null {
+  if (!token.startsWith('stu.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSigningSecret())
+      .update(encoded)
+      .digest('base64url');
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+    const payload = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8'),
+    ) as StudentTokenPayload;
+    if (
+      !payload ||
+      (payload.role !== 'student' && payload.role !== 'admin') ||
+      typeof payload.sub !== 'string' ||
+      !payload.sub ||
+      typeof payload.email !== 'string' ||
+      !payload.email ||
+      typeof payload.exp !== 'number' ||
+      payload.exp < Date.now()
+    ) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}

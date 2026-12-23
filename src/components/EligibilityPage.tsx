@@ -10,7 +10,9 @@ import {
   Loader2,
   LockKeyhole,
   LogIn,
+  Mail,
   ShieldCheck,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -73,7 +75,10 @@ interface EligibilityPageProps {
   overview: PublicOverview | null;
   isAuthenticated: boolean;
   signingIn: boolean;
-  onSignIn: () => void;
+  authError?: string;
+  onClearAuthError?: () => void;
+  onStudentLogin: (email: string, password: string) => Promise<boolean>;
+  onStudentRegister: (fullName: string, email: string, password: string) => Promise<boolean>;
   onSelectMode: (mode: AdmissionMode) => void;
   onBack: () => void;
   onGoHome: () => void;
@@ -85,7 +90,10 @@ export function EligibilityPage({
   overview,
   isAuthenticated,
   signingIn,
-  onSignIn,
+  authError,
+  onClearAuthError,
+  onStudentLogin,
+  onStudentRegister,
   onSelectMode,
   onBack,
   onGoHome,
@@ -111,6 +119,11 @@ export function EligibilityPage({
   const [disclaimer, setDisclaimer] = useState('');
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
   const [pendingCheck, setPendingCheck] = useState(false);
+  const [promptMode, setPromptMode] = useState<'login' | 'register'>('register');
+  const [promptName, setPromptName] = useState('');
+  const [promptEmail, setPromptEmail] = useState('');
+  const [promptPassword, setPromptPassword] = useState('');
+  const [promptError, setPromptError] = useState('');
 
   useEffect(() => {
     setResults(null);
@@ -772,13 +785,125 @@ export function EligibilityPage({
               Sign in to View Your Results
             </h2>
             <p className="text-sm text-[#475569] mt-2.5 leading-relaxed">
-              Your {config.shortTitle} details are ready. Please log in with your Google account first to check eligibility across all 28 engineering branches.
+              Your {config.shortTitle} details are ready. Sign in or create an account with your email to view eligibility across all 28 engineering branches.
             </p>
 
-            <div className="mt-6 space-y-2.5">
+            <div className="mt-5 grid grid-cols-2 gap-1.5 p-1 bg-[#E0F2FE] border border-[#CFE0EE] rounded-sm">
               <button
                 type="button"
-                onClick={onSignIn}
+                onClick={() => {
+                  setPromptMode('register');
+                  setPromptError('');
+                  onClearAuthError?.();
+                }}
+                className={`py-1.5 text-xs font-medium rounded-sm transition-colors cursor-pointer ${
+                  promptMode === 'register'
+                    ? 'bg-[#0284C7] text-white'
+                    : 'text-[#0C4A6E] hover:bg-white/60'
+                }`}
+              >
+                Create Account
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptMode('login');
+                  setPromptError('');
+                  onClearAuthError?.();
+                }}
+                className={`py-1.5 text-xs font-medium rounded-sm transition-colors cursor-pointer ${
+                  promptMode === 'login'
+                    ? 'bg-[#0284C7] text-white'
+                    : 'text-[#0C4A6E] hover:bg-white/60'
+                }`}
+              >
+                Already Registered
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPromptError('');
+                onClearAuthError?.();
+                const emailTrim = promptEmail.trim();
+                if (promptMode === 'register' && promptName.trim().length < 2) {
+                  setPromptError('Please enter your full name.');
+                  return;
+                }
+                if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+                  setPromptError('Please enter a valid email address.');
+                  return;
+                }
+                if (promptMode === 'register' && promptPassword.length < 6) {
+                  setPromptError('Password must be at least 6 characters.');
+                  return;
+                }
+                if (!promptPassword) {
+                  setPromptError('Please enter your password.');
+                  return;
+                }
+                const ok =
+                  promptMode === 'register'
+                    ? await onStudentRegister(promptName.trim(), emailTrim, promptPassword)
+                    : await onStudentLogin(emailTrim, promptPassword);
+                if (ok) {
+                  setShowLoginPrompt(false);
+                }
+              }}
+              className="mt-4 space-y-3"
+              noValidate
+            >
+              {promptMode === 'register' && (
+                <div className="relative">
+                  <User className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={promptName}
+                    onChange={(e) => setPromptName(e.target.value)}
+                    placeholder="Full name"
+                    autoComplete="name"
+                    disabled={signingIn}
+                    className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm"
+                  />
+                </div>
+              )}
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="email"
+                  value={promptEmail}
+                  onChange={(e) => setPromptEmail(e.target.value)}
+                  placeholder="Email address"
+                  autoComplete="email"
+                  disabled={signingIn}
+                  className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm"
+                />
+              </div>
+              <div className="relative">
+                <LockKeyhole className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="password"
+                  value={promptPassword}
+                  onChange={(e) => setPromptPassword(e.target.value)}
+                  placeholder={promptMode === 'register' ? 'Password (min 6 characters)' : 'Password'}
+                  autoComplete={promptMode === 'register' ? 'new-password' : 'current-password'}
+                  disabled={signingIn}
+                  className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm"
+                />
+              </div>
+
+              {(promptError || authError) && (
+                <p
+                  role="alert"
+                  className="text-xs text-[#8B1A16] bg-[#FDF2F2] border border-[#E8C5C3] px-3 py-2 rounded-sm"
+                >
+                  {promptError || authError}
+                </p>
+              )}
+
+              <button
+                type="submit"
                 disabled={signingIn}
                 className="w-full py-3 px-4 text-sm font-medium text-[#F8FCFF] bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] hover:from-[#0284C7] hover:to-[#0369A1] rounded-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
@@ -787,7 +912,13 @@ export function EligibilityPage({
                 ) : (
                   <LogIn className="w-4 h-4" />
                 )}
-                <span>{signingIn ? 'Signing in...' : 'Login with Google'}</span>
+                <span>
+                  {signingIn
+                    ? 'Please wait...'
+                    : promptMode === 'register'
+                      ? 'Create Account & View Results'
+                      : 'Sign in & View Results'}
+                </span>
               </button>
               <button
                 type="button"
@@ -799,7 +930,7 @@ export function EligibilityPage({
               >
                 Back to details
               </button>
-            </div>
+            </form>
           </div>
         </div>
       )}

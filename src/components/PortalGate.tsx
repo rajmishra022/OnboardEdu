@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   ClipboardCheck,
   Eye,
   EyeOff,
@@ -11,6 +10,7 @@ import {
   Loader2,
   LockKeyhole,
   LogIn,
+  Mail,
   Shield,
   User,
 } from 'lucide-react';
@@ -20,13 +20,15 @@ interface PortalGateProps {
   mode: 'signin' | 'forbidden';
   currentEmail?: string;
   signingIn: boolean;
+  initialStudentMode?: 'apply' | 'login';
   studentAuthError?: string;
   onClearStudentError?: () => void;
+  onStudentLogin?: (email: string, password: string) => Promise<void>;
+  onStudentRegister?: (fullName: string, email: string, password: string) => Promise<void>;
   adminAuthError?: string;
   onAdminLogin?: (userId: string, password: string) => Promise<void>;
   onAdminSetup?: (userId: string, password: string) => Promise<void>;
   onClearAdminError?: () => void;
-  onSignIn: (intent?: 'apply' | 'login') => void;
   onSignOut: () => void;
   onGoHome: () => void;
   onGoToStudentPortal: () => void;
@@ -40,13 +42,15 @@ export function PortalGate({
   mode,
   currentEmail,
   signingIn,
+  initialStudentMode = 'login',
   studentAuthError,
   onClearStudentError,
+  onStudentLogin,
+  onStudentRegister,
   adminAuthError,
   onAdminLogin,
   onAdminSetup,
   onClearAdminError,
-  onSignIn,
   onSignOut,
   onGoHome,
   onGoToStudentPortal,
@@ -59,6 +63,18 @@ export function PortalGate({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState('');
+
+  const [studentMode, setStudentMode] = useState<'apply' | 'login'>(initialStudentMode);
+  const [studentName, setStudentName] = useState('');
+  const [studentEmail, setStudentEmail] = useState('');
+  const [studentPassword, setStudentPassword] = useState('');
+  const [studentConfirmPassword, setStudentConfirmPassword] = useState('');
+  const [showStudentPassword, setShowStudentPassword] = useState(false);
+  const [studentLocalError, setStudentLocalError] = useState('');
+
+  useEffect(() => {
+    setStudentMode(initialStudentMode);
+  }, [initialStudentMode]);
 
   useEffect(() => {
     if (!isAdmin || mode !== 'signin') return;
@@ -115,6 +131,47 @@ export function PortalGate({
     }
 
     await onAdminLogin?.(trimmedUserId, password);
+  };
+
+  const handleStudentSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setStudentLocalError('');
+    onClearStudentError?.();
+
+    const trimmedEmail = studentEmail.trim();
+    if (studentMode === 'apply' && studentName.trim().length < 2) {
+      setStudentLocalError('Please enter your full name.');
+      return;
+    }
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setStudentLocalError('Please enter a valid email address.');
+      return;
+    }
+    if (!studentPassword) {
+      setStudentLocalError('Please enter your password.');
+      return;
+    }
+
+    if (studentMode === 'apply') {
+      if (studentPassword.length < 6) {
+        setStudentLocalError('Password must be at least 6 characters.');
+        return;
+      }
+      if (studentPassword !== studentConfirmPassword) {
+        setStudentLocalError('Passwords do not match.');
+        return;
+      }
+      await onStudentRegister?.(studentName.trim(), trimmedEmail, studentPassword);
+      return;
+    }
+
+    await onStudentLogin?.(trimmedEmail, studentPassword);
+  };
+
+  const switchStudentMode = (next: 'apply' | 'login') => {
+    setStudentMode(next);
+    setStudentLocalError('');
+    onClearStudentError?.();
   };
 
   if (mode === 'forbidden' && isAdmin) {
@@ -341,6 +398,8 @@ export function PortalGate({
     );
   }
 
+  const displayedStudentError = studentLocalError || studentAuthError || '';
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F2FAFF] via-[#E4F4FE] to-[#D4ECFD] text-[#0C4A6E] flex flex-col">
       <header className="h-16 px-6 lg:px-10 flex items-center justify-between bg-white border-b border-[#DCE9F5]">
@@ -372,7 +431,7 @@ export function PortalGate({
       </header>
 
       <main className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-5xl bg-white border border-[#CFE0EE] rounded-sm overflow-hidden grid md:grid-cols-12">
+        <div className="w-full max-w-5xl bg-white border border-[#CFE0EE] rounded-sm overflow-hidden grid md:grid-cols-12 shadow-sm">
           <div className="md:col-span-7 p-8 sm:p-11 flex flex-col justify-center">
             <div className="w-10 h-10 rounded-sm bg-[#E0F2FE] border border-[#BAE6FD] flex items-center justify-center mb-5">
               <GraduationCap className="w-5 h-5 text-[#0369A1]" />
@@ -381,91 +440,233 @@ export function PortalGate({
               Student Portal
             </p>
             <h1 className="font-display text-3xl sm:text-4xl font-medium text-[#0F172A] mt-2 leading-tight">
-              Begin or Continue Your Application
+              {studentMode === 'apply'
+                ? 'Create Your Applicant Account'
+                : 'Sign in with Your Email'}
             </h1>
-            <p className="text-sm text-[#475569] mt-2.5 leading-relaxed">
-              Choose whether you are applying for the first time or returning to check your submitted application status.
+            <p className="text-sm text-[#475569] mt-2 leading-relaxed">
+              {studentMode === 'apply'
+                ? 'Register with your email and password to save your profile and start your B.Tech admission form.'
+                : 'Enter your registered email and password to track your application, upload documents, and onboard.'}
             </p>
 
             {/* Two Primary Necessary Options */}
-            <div className="mt-7 grid sm:grid-cols-2 gap-4">
+            <div className="mt-6 grid sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => onSignIn('apply')}
-                disabled={signingIn}
-                className="group text-left p-5 bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] hover:from-[#0284C7] hover:to-[#0369A1] text-[#F8FCFF] rounded-sm transition-colors cursor-pointer disabled:opacity-60 flex flex-col justify-between min-h-[164px]"
+                onClick={() => switchStudentMode('apply')}
+                className={`text-left px-4 py-3.5 rounded-sm border transition-colors cursor-pointer flex items-center gap-3 ${
+                  studentMode === 'apply'
+                    ? 'bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] border-[#0284C7] text-white'
+                    : 'bg-[#F8FCFF] border-[#CFE0EE] text-[#0F172A] hover:border-[#0284C7]'
+                }`}
               >
-                <div>
-                  <div className="w-9 h-9 rounded-sm bg-white/12 flex items-center justify-center mb-3.5">
-                    {signingIn ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <FilePlus2 className="w-4 h-4 text-[#BAE6FD]" />
-                    )}
-                  </div>
-                  <h2 className="font-display text-xl font-semibold leading-snug">
-                    New Application / User
-                  </h2>
-                  <p className="text-xs text-[#E0F2FE] mt-1 leading-relaxed">
-                    First-time applicant? Register and start your B.Tech admission form.
+                <FilePlus2
+                  className={`w-4 h-4 shrink-0 ${
+                    studentMode === 'apply' ? 'text-[#E0F2FE]' : 'text-[#0369A1]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold leading-tight">New Application / User</p>
+                  <p
+                    className={`text-[11px] mt-0.5 truncate ${
+                      studentMode === 'apply' ? 'text-[#E0F2FE]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    Create account with email
                   </p>
                 </div>
-                <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-[#BAE6FD]">
-                  <span>Register & apply</span>
-                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => onSignIn('login')}
-                disabled={signingIn}
-                className="group text-left p-5 bg-[#F8FCFF] hover:bg-white border border-[#BDD4E7] hover:border-[#0369A1] text-[#0F172A] rounded-sm transition-colors cursor-pointer disabled:opacity-60 flex flex-col justify-between min-h-[164px]"
+                onClick={() => switchStudentMode('login')}
+                className={`text-left px-4 py-3.5 rounded-sm border transition-colors cursor-pointer flex items-center gap-3 ${
+                  studentMode === 'login'
+                    ? 'bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] border-[#0284C7] text-white'
+                    : 'bg-[#F8FCFF] border-[#CFE0EE] text-[#0F172A] hover:border-[#0284C7]'
+                }`}
               >
-                <div>
-                  <div className="w-9 h-9 rounded-sm bg-[#E0F2FE] border border-[#BAE6FD] flex items-center justify-center mb-3.5">
-                    {signingIn ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#0369A1]" />
-                    ) : (
-                      <LogIn className="w-4 h-4 text-[#0369A1]" />
-                    )}
-                  </div>
-                  <h2 className="font-display text-xl font-semibold leading-snug group-hover:text-[#0369A1] transition-colors">
-                    Already Applied? Login
-                  </h2>
-                  <p className="text-xs text-[#475569] mt-1 leading-relaxed">
-                    Returning student? Sign in to track status, upload documents, and onboard.
+                <LogIn
+                  className={`w-4 h-4 shrink-0 ${
+                    studentMode === 'login' ? 'text-[#E0F2FE]' : 'text-[#0369A1]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold leading-tight">Already Applied? Login</p>
+                  <p
+                    className={`text-[11px] mt-0.5 truncate ${
+                      studentMode === 'login' ? 'text-[#E0F2FE]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    Sign in with saved email
                   </p>
                 </div>
-                <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-[#0369A1]">
-                  <span>Sign in with Google</span>
-                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                </span>
               </button>
             </div>
 
-            {/* Additional Error Feedback for Student Sign-In */}
-            {studentAuthError && (
-              <div
-                role="alert"
-                className="mt-5 flex items-start justify-between gap-3 text-xs text-[#8B1A16] bg-[#FDF2F2] border border-[#E8C5C3] px-3.5 py-2.5 rounded-sm leading-relaxed"
-              >
-                <span>{studentAuthError}</span>
-                {onClearStudentError && (
+            <form onSubmit={handleStudentSubmit} className="mt-6 space-y-3.5" noValidate>
+              {studentMode === 'apply' && (
+                <div>
+                  <label
+                    htmlFor="student-full-name"
+                    className="block text-xs font-medium text-[#0C4A6E] mb-1.5"
+                  >
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="student-full-name"
+                      type="text"
+                      value={studentName}
+                      onChange={(e) => {
+                        setStudentName(e.target.value);
+                        if (studentLocalError) setStudentLocalError('');
+                        onClearStudentError?.();
+                      }}
+                      autoComplete="name"
+                      placeholder="Enter your full name"
+                      disabled={signingIn}
+                      className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm transition-colors disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="student-email"
+                  className="block text-xs font-medium text-[#0C4A6E] mb-1.5"
+                >
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="student-email"
+                    type="email"
+                    value={studentEmail}
+                    onChange={(e) => {
+                      setStudentEmail(e.target.value);
+                      if (studentLocalError) setStudentLocalError('');
+                      onClearStudentError?.();
+                    }}
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    disabled={signingIn}
+                    className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm transition-colors disabled:opacity-60"
+                  />
+                </div>
+              </div>
+
+              <div className={studentMode === 'apply' ? 'grid sm:grid-cols-2 gap-3.5' : ''}>
+                <div>
+                  <label
+                    htmlFor="student-password"
+                    className="block text-xs font-medium text-[#0C4A6E] mb-1.5"
+                  >
+                    Password
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="student-password"
+                      type={showStudentPassword ? 'text' : 'password'}
+                      value={studentPassword}
+                      onChange={(e) => {
+                        setStudentPassword(e.target.value);
+                        if (studentLocalError) setStudentLocalError('');
+                        onClearStudentError?.();
+                      }}
+                      autoComplete={studentMode === 'apply' ? 'new-password' : 'current-password'}
+                      placeholder={studentMode === 'apply' ? 'Min 6 characters' : 'Enter password'}
+                      disabled={signingIn}
+                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm transition-colors disabled:opacity-60"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowStudentPassword((prev) => !prev)}
+                      aria-label={showStudentPassword ? 'Hide password' : 'Show password'}
+                      className="p-1 text-[#4C7391] hover:text-[#0C4A6E] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      {showStudentPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {studentMode === 'apply' && (
+                  <div>
+                    <label
+                      htmlFor="student-confirm-password"
+                      className="block text-xs font-medium text-[#0C4A6E] mb-1.5"
+                    >
+                      Confirm Password
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-[#4C7391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="student-confirm-password"
+                        type={showStudentPassword ? 'text' : 'password'}
+                        value={studentConfirmPassword}
+                        onChange={(e) => {
+                          setStudentConfirmPassword(e.target.value);
+                          if (studentLocalError) setStudentLocalError('');
+                        }}
+                        autoComplete="new-password"
+                        placeholder="Re-enter password"
+                        disabled={signingIn}
+                        className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F4FAFF] text-[#0C4A6E] placeholder:text-[#7B99B0] border border-[#B5DCFA] focus:border-[#0284C7] focus:outline-none rounded-sm transition-colors disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {displayedStudentError && (
+                <div
+                  role="alert"
+                  className="flex items-start justify-between gap-3 text-xs text-[#8B1A16] bg-[#FDF2F2] border border-[#E8C5C3] px-3.5 py-2.5 rounded-sm leading-relaxed"
+                >
+                  <span>{displayedStudentError}</span>
                   <button
                     type="button"
-                    onClick={onClearStudentError}
+                    onClick={() => {
+                      setStudentLocalError('');
+                      onClearStudentError?.();
+                    }}
                     aria-label="Dismiss error"
                     className="text-[#8B1A16]/70 hover:text-[#8B1A16] font-bold shrink-0 cursor-pointer"
                   >
                     ×
                   </button>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={signingIn}
+                className="w-full py-3 px-4 text-sm font-semibold text-white bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] hover:from-[#0284C7] hover:to-[#0369A1] rounded-sm shadow-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {signingIn && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>
+                  {signingIn
+                    ? studentMode === 'apply'
+                      ? 'Creating account...'
+                      : 'Signing in...'
+                    : studentMode === 'apply'
+                      ? 'Create Account & Continue'
+                      : 'Sign in'}
+                </span>
+              </button>
+            </form>
 
             {/* Additional Helpful Options */}
-            <div className="mt-7 pt-5 border-t border-[#E2EDF7] flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#475569]">
+            <div className="mt-6 pt-5 border-t border-[#E2EDF7] flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#475569]">
               {onCheckEligibility && (
                 <button
                   type="button"
@@ -483,7 +684,7 @@ export function PortalGate({
               >
                 View Engineering Branches
               </button>
-              <span className="text-[#64748B]">Private & role-secured</span>
+              <span className="text-[#64748B]">Email account · Saved securely</span>
             </div>
           </div>
 

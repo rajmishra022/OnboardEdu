@@ -14,6 +14,7 @@ import {
   courses,
   documents,
   onboardingTasks,
+  studentCredentials,
   users,
 } from './src/db/schema.ts';
 import { ensureSeedData } from './src/db/seed.ts';
@@ -26,6 +27,7 @@ import {
 import {
   hashPassword,
   issueAdminSessionToken,
+  issueStudentSessionToken,
   safeEqualText,
   verifyPassword,
 } from './src/lib/admin-session.ts';
@@ -491,6 +493,176 @@ app.post('/api/admin-auth/login', async (req, res) => {
     res.json({ token, user: adminUser });
   } catch (error) {
     console.error('Admin login error:', error);
+    res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
+  }
+});
+
+// ============================================================
+// STUDENT EMAIL & PASSWORD AUTH ROUTES
+// ============================================================
+
+const STUDENT_AUTH_MAX_ATTEMPTS = 15;
+const STUDENT_AUTH_WINDOW_MS = 15 * 60 * 1000;
+const studentAuthAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function isStudentRateLimited(ip: string): boolean {
+  const entry = studentAuthAttempts.get(ip);
+  if (!entry) return false;
+  if (Date.now() > entry.resetAt) {
+    studentAuthAttempts.delete(ip);
+    return false;
+  }
+  return entry.count >= STUDENT_AUTH_MAX_ATTEMPTS;
+}
+
+function recordStudentAttempt(ip: string): void {
+  const now = Date.now();
+  const entry = studentAuthAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    studentAuthAttempts.set(ip, { count: 1, resetAt: now + STUDENT_AUTH_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
+const studentRegisterSchema = z.object({
+  fullName: z.string().trim().min(2, 'Please enter your full name.').max(120),
+  email: z.string().trim().email('Please enter a valid email address.').max(160),
+  password: z
+    .string()
+    .min(6, 'Password must be at least 6 characters.')
+    .max(128, 'Password must be at most 128 characters.'),
+});
+
+const studentLoginSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address.').max(160),
+  password: z.string().min(1, 'Password is required.').max(128),
+});
+
+app.post('/api/student-auth/register', async (req, res) => {
+  const ip = getClientIp(req);
+  if (isStudentRateLimited(ip)) {
+    res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+    return;
+  }
+
+  try {
+    const parsed = studentRegisterSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid registration details.' });
+      return;
+    }
+
+    await ensureSeedData();
+    const normalizedEmail = parsed.data.email.toLowerCase();
+    const uid = `student-email:${normalizedEmail}`;
+    const { salt, hash } = hashPassword(parsed.data.password);
+
+    const createdUser = await db.transaction(async (tx) => {
+      const existingCred = await tx
+        .select({ id: studentCredentials.id })
+        .from(studentCredentials)
+        .where(eq(studentCredentials.email, normalizedEmail))
+        .limit(1);
+      if (existingCred.length > 0) {
+        return null;
+      }
+
+      const existingUser = await tx
+        .select()
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1);
+
+      let userRow = existingUser[0];
+      if (!userRow) {
+        const [inserted] = await tx
+          .insert(users)
+          .values({
+            uid,
+            email: normalizedEmail,
+            fullName: parsed.data.fullName,
+            role: 'student',
+          })
+          .returning();
+        userRow = inserted;
+      } else if (!userRow.fullName) {
+        const [updated] = await tx
+          .update(users)
+          .set({ fullName: parsed.data.fullName, updatedAt: new Date() })
+          .where(eq(users.id, userRow.id))
+          .returning();
+        userRow = updated;
+      }
+
+      await tx.insert(studentCredentials).values({
+        userId: userRow.id,
+        email: normalizedEmail,
+        passwordHash: hash,
+        passwordSalt: salt,
+      });
+
+      return userRow;
+    });
+
+    if (!createdUser) {
+      recordStudentAttempt(ip);
+      res.status(409).json({ error: 'An account with this email already exists. Please sign in instead.' });
+      return;
+    }
+
+    studentAuthAttempts.delete(ip);
+    const token = issueStudentSessionToken(createdUser.uid, createdUser.email, 'student');
+    res.status(201).json({ token, user: createdUser });
+  } catch (error) {
+    console.error('Student register error:', error);
+    res.status(500).json({ error: 'Unable to create your account right now. Please try again.' });
+  }
+});
+
+app.post('/api/student-auth/login', async (req, res) => {
+  const ip = getClientIp(req);
+  if (isStudentRateLimited(ip)) {
+    res.status(429).json({ error: 'Too many failed sign-in attempts. Please wait 15 minutes and try again.' });
+    return;
+  }
+
+  try {
+    const parsed = studentLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter your email and password.' });
+      return;
+    }
+
+    await ensureSeedData();
+    const normalizedEmail = parsed.data.email.toLowerCase();
+    const credRows = await db
+      .select()
+      .from(studentCredentials)
+      .where(eq(studentCredentials.email, normalizedEmail))
+      .limit(1);
+    const cred = credRows[0];
+
+    if (!cred || !verifyPassword(parsed.data.password, cred.passwordSalt, cred.passwordHash)) {
+      recordStudentAttempt(ip);
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const userRows = await db.select().from(users).where(eq(users.id, cred.userId)).limit(1);
+    const userRow = userRows[0];
+    if (!userRow) {
+      recordStudentAttempt(ip);
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    studentAuthAttempts.delete(ip);
+    const role = userRow.role === 'admin' ? 'admin' : 'student';
+    const token = issueStudentSessionToken(userRow.uid, userRow.email, role);
+    res.json({ token, user: userRow });
+  } catch (error) {
+    console.error('Student login error:', error);
     res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
   }
 });

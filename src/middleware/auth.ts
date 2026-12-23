@@ -1,79 +1,16 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
 import { eq } from 'drizzle-orm';
-import { adminAuth } from '../lib/firebase-admin.ts';
-import { verifyAdminSessionToken } from '../lib/admin-session.ts';
+import {
+  verifyAdminSessionToken,
+  verifyStudentSessionToken,
+} from '../lib/admin-session.ts';
 import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 
 export type DbUser = typeof users.$inferSelect;
 
 export interface AuthRequest extends Request {
-  firebaseUser?: DecodedIdToken;
   dbUser?: DbUser;
-}
-
-const DEFAULT_ADMIN_EMAILS = ['rajmishra22aug@gmail.com'];
-
-export function isConfiguredAdminEmail(email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  const envList = (process.env['ADMIN_EMAILS'] || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return DEFAULT_ADMIN_EMAILS.includes(normalized) || envList.includes(normalized);
-}
-
-export async function syncFirebaseUser(decoded: DecodedIdToken): Promise<DbUser> {
-  const email = (decoded.email || '').trim().toLowerCase();
-  const fullName = decoded.name || (email ? email.split('@')[0] : 'Applicant');
-  const avatarUrl = decoded.picture || '';
-  const shouldBeAdmin = email ? isConfiguredAdminEmail(email) : false;
-
-  try {
-    const existingRows = await db.select().from(users).where(eq(users.uid, decoded.uid)).limit(1);
-    const existing = existingRows[0];
-
-    if (existing) {
-      const nextRole = shouldBeAdmin ? 'admin' : existing.role;
-      const updated = await db
-        .update(users)
-        .set({
-          email: email || existing.email,
-          avatarUrl: avatarUrl || existing.avatarUrl,
-          fullName: existing.fullName || fullName,
-          role: nextRole,
-          updatedAt: new Date(),
-        })
-        .where(eq(users.id, existing.id))
-        .returning();
-      return updated[0];
-    }
-
-    const inserted = await db
-      .insert(users)
-      .values({
-        uid: decoded.uid,
-        email: email || `${decoded.uid}@student.onboardedu.local`,
-        fullName,
-        avatarUrl,
-        role: shouldBeAdmin ? 'admin' : 'student',
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: {
-          email: email || `${decoded.uid}@student.onboardedu.local`,
-          avatarUrl,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-
-    return inserted[0];
-  } catch (error) {
-    console.error('Database user synchronization failed:', error);
-    throw new Error('Unable to verify account record. Please try again.', { cause: error });
-  }
 }
 
 export async function syncLocalAdminUser(adminUserId: string): Promise<DbUser> {
@@ -151,28 +88,34 @@ export const requireAuth = async (
       next();
     } catch (error) {
       console.error('Admin session user sync error:', error);
-      res.status(401).json({ error: 'Unable to verify administrator session.' });
+      res.status(500).json({ error: 'Unable to verify administrator session.' });
     }
     return;
   }
 
-  let decoded: DecodedIdToken;
-  try {
-    decoded = await adminAuth.verifyIdToken(token);
-  } catch (error) {
-    console.error('Auth verification error:', error);
-    res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+  if (token.startsWith('stu.')) {
+    const studentPayload = verifyStudentSessionToken(token);
+    if (!studentPayload) {
+      res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+      return;
+    }
+    try {
+      const rows = await db.select().from(users).where(eq(users.uid, studentPayload.sub)).limit(1);
+      const user = rows[0];
+      if (!user) {
+        res.status(401).json({ error: 'Account not found. Please register or sign in again.' });
+        return;
+      }
+      req.dbUser = user;
+      next();
+    } catch (error) {
+      console.error('Student session lookup error:', error);
+      res.status(500).json({ error: 'Could not load your account record from the database. Please try again.' });
+    }
     return;
   }
 
-  try {
-    req.firebaseUser = decoded;
-    req.dbUser = await syncFirebaseUser(decoded);
-    next();
-  } catch (error) {
-    console.error('User profile sync error:', error);
-    res.status(500).json({ error: 'Signed in, but could not load your account record from the database. Please try again.' });
-  }
+  res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
 };
 
 export const requireAdmin = (

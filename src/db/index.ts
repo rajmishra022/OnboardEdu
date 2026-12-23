@@ -227,6 +227,16 @@ export async function ensureDatabaseSchema(): Promise<void> {
             created_at TIMESTAMP NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMP NOT NULL DEFAULT NOW()
           );
+
+          CREATE TABLE IF NOT EXISTS public.student_credentials (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL UNIQUE REFERENCES public.users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            password_salt TEXT NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+          );
         `);
 
         try {
@@ -240,6 +250,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
             ALTER TABLE public.announcements ENABLE ROW LEVEL SECURITY;
             ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
             ALTER TABLE public.admin_credentials ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE public.student_credentials ENABLE ROW LEVEL SECURITY;
           `);
         } catch (rlsErr) {
           console.warn('RLS enable skipped:', rlsErr);
