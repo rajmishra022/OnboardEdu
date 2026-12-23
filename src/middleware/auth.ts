@@ -156,14 +156,22 @@ export const requireAuth = async (
     return;
   }
 
+  let decoded: DecodedIdToken;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Auth verification error:', error);
+    res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+    return;
+  }
+
+  try {
     req.firebaseUser = decoded;
     req.dbUser = await syncFirebaseUser(decoded);
     next();
   } catch (error) {
-    console.error('Auth verification error:', error);
-    res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+    console.error('User profile sync error:', error);
+    res.status(500).json({ error: 'Signed in, but could not load your account record from the database. Please try again.' });
   }
 };
 

@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
 import {
   auth,
-  authFetch,
   logOut,
   setAdminSessionToken,
   signInWithGoogle,
@@ -45,6 +44,34 @@ function routeToMode(route: AppRoute): AdmissionMode | null {
   return null;
 }
 
+function formatFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const message =
+    err instanceof Error ? err.message : 'Sign-in could not be completed. Please try again.';
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    message.includes('popup-closed-by-user') ||
+    message.includes('cancelled-popup-request')
+  ) {
+    return '';
+  }
+  if (code === 'auth/popup-blocked' || message.includes('popup-blocked')) {
+    return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
+  }
+  if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
+    return 'Google sign-in is not authorized for this domain. Use the hosted AI Studio app URL, or add this domain in Firebase Authentication → Authorized domains.';
+  }
+  if (code === 'auth/network-request-failed' || message.includes('network-request-failed')) {
+    return 'Network error while connecting to Google sign-in. Please check your connection and try again.';
+  }
+  return message;
+}
+
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(readInitialRoute);
   const [overview, setOverview] = useState<PublicOverview | null>(null);
@@ -59,6 +86,7 @@ export default function App() {
   const [adminAuthError, setAdminAuthError] = useState('');
   const [eligibilityOrigin, setEligibilityOrigin] = useState<'/' | '/student'>('/');
   const [studentEntryTab, setStudentEntryTab] = useState<'overview' | 'apply'>('overview');
+  const inFlightSyncRef = useRef<{ uid: string; promise: Promise<UserProfile | null> } | null>(null);
 
   const navigate = useCallback((next: AppRoute) => {
     if (window.location.pathname !== next) {
@@ -105,20 +133,47 @@ export default function App() {
       setDbUser(null);
       return null;
     }
-    try {
-      const res = await authFetch('/api/me');
-      if (res.ok) {
-        const data = await res.json();
-        setDbUser(data.user);
-        return data.user as UserProfile;
-      }
-      const errData = await res.json().catch(() => ({}));
-      setAuthError(errData.error || 'Could not load your account profile.');
-      return null;
-    } catch (err: unknown) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to connect to authentication server.');
-      return null;
+
+    if (inFlightSyncRef.current && inFlightSyncRef.current.uid === currentFbUser.uid) {
+      return inFlightSyncRef.current.promise;
     }
+
+    const promise = (async (): Promise<UserProfile | null> => {
+      try {
+        const token = await currentFbUser.getIdToken();
+        const res = await fetch('/api/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const contentType = res.headers.get('content-type') || '';
+
+        if (!contentType.includes('application/json')) {
+          setAuthError(
+            'The Student Portal backend server is not reachable on this URL. To sign in and save applications, run the app on a Node server (such as AI Studio Publish, Render, Railway, or Cloud Run).',
+          );
+          return null;
+        }
+
+        if (res.ok) {
+          const data = await res.json();
+          setDbUser(data.user);
+          setAuthError('');
+          return data.user as UserProfile;
+        }
+        const errData = await res.json().catch(() => ({}));
+        setAuthError(errData.error || 'Could not load your account profile.');
+        return null;
+      } catch (err: unknown) {
+        setAuthError(err instanceof Error ? err.message : 'Unable to connect to authentication server.');
+        return null;
+      } finally {
+        if (inFlightSyncRef.current?.uid === currentFbUser.uid) {
+          inFlightSyncRef.current = null;
+        }
+      }
+    })();
+
+    inFlightSyncRef.current = { uid: currentFbUser.uid, promise };
+    return promise;
   }, []);
 
   useEffect(() => {
@@ -144,7 +199,10 @@ export default function App() {
     try {
       const cred = await signInWithGoogle();
       if (cred.user) {
-        await syncProfile(cred.user);
+        const profile = await syncProfile(cred.user);
+        if (!profile) {
+          return;
+        }
         if (target === '/admin') {
           navigate('/admin');
         } else {
@@ -153,10 +211,9 @@ export default function App() {
         }
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Sign-in was cancelled or could not be completed.';
-      if (!message.includes('popup-closed-by-user')) {
-        setAuthError(message);
+      const formatted = formatFirebaseAuthError(err);
+      if (formatted) {
+        setAuthError(formatted);
       }
     } finally {
       setSigningIn(false);
@@ -172,10 +229,9 @@ export default function App() {
         await syncProfile(cred.user);
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Sign-in was cancelled or could not be completed.';
-      if (!message.includes('popup-closed-by-user')) {
-        setAuthError(message);
+      const formatted = formatFirebaseAuthError(err);
+      if (formatted) {
+        setAuthError(formatted);
       }
     } finally {
       setSigningIn(false);
@@ -284,6 +340,8 @@ export default function App() {
             portal="student"
             mode="signin"
             signingIn={signingIn}
+            studentAuthError={authError}
+            onClearStudentError={() => setAuthError('')}
             onSignIn={(intent) => handleSignInFor('/student', intent || 'login')}
             onSignOut={handleSignOut}
             onGoHome={() => navigate('/')}
@@ -335,9 +393,11 @@ export default function App() {
     );
   };
 
+  const showingInlineStudentError = route === '/student' && (!fbUser || !dbUser);
+
   return (
     <>
-      {authError && (
+      {authError && !showingInlineStudentError && (
         <div className="fixed bottom-20 right-5 z-50 max-w-sm bg-white border border-[#D8B4B2] text-[#8B1A16] px-4 py-3 rounded-sm shadow-lg text-xs flex items-start justify-between gap-3">
           <span>{authError}</span>
           <button

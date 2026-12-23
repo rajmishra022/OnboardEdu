@@ -20,6 +20,8 @@ interface PortalGateProps {
   mode: 'signin' | 'forbidden';
   currentEmail?: string;
   signingIn: boolean;
+  studentAuthError?: string;
+  onClearStudentError?: () => void;
   adminAuthError?: string;
   onAdminLogin?: (userId: string, password: string) => Promise<void>;
   onAdminSetup?: (userId: string, password: string) => Promise<void>;
@@ -38,6 +40,8 @@ export function PortalGate({
   mode,
   currentEmail,
   signingIn,
+  studentAuthError,
+  onClearStudentError,
   adminAuthError,
   onAdminLogin,
   onAdminSetup,
@@ -439,6 +443,26 @@ export function PortalGate({
                 </span>
               </button>
             </div>
+
+            {/* Additional Error Feedback for Student Sign-In */}
+            {studentAuthError && (
+              <div
+                role="alert"
+                className="mt-5 flex items-start justify-between gap-3 text-xs text-[#8B1A16] bg-[#FDF2F2] border border-[#E8C5C3] px-3.5 py-2.5 rounded-sm leading-relaxed"
+              >
+                <span>{studentAuthError}</span>
+                {onClearStudentError && (
+                  <button
+                    type="button"
+                    onClick={onClearStudentError}
+                    aria-label="Dismiss error"
+                    className="text-[#8B1A16]/70 hover:text-[#8B1A16] font-bold shrink-0 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Additional Helpful Options */}
             <div className="mt-7 pt-5 border-t border-[#E2EDF7] flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#475569]">
