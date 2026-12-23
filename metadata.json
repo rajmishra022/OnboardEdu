@@ -1,0 +1,6 @@
+{
+  "name": "OnboardEdu",
+  "description": "From Admission to Onboarding, All in One Place. An AI-powered college admission, eligibility checking, document verification, and student onboarding platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
