@@ -515,7 +515,7 @@ export function LandingView({
                   )) : (
                     <tr>
                       <td colSpan={5} className="py-10 px-4 text-center text-sm text-[#52647A]">
-                        Loading engineering branches...
+                        {loadingOverview ? 'Loading engineering branches...' : 'No engineering branches found for this department.'}
                       </td>
                     </tr>
                   )}

@@ -14,6 +14,7 @@ import { AdminPortal } from './components/AdminPortal.tsx';
 import { PortalGate } from './components/PortalGate.tsx';
 import { EligibilityPage, type AdmissionMode } from './components/EligibilityPage.tsx';
 import { EduChatWidget } from './components/EduChatWidget.tsx';
+import { FALLBACK_PUBLIC_OVERVIEW } from './lib/catalog.ts';
 import type { PublicOverview, UserProfile } from './types/app.ts';
 
 type AppRoute =
@@ -84,12 +85,16 @@ export default function App() {
   const fetchOverview = useCallback(async () => {
     try {
       const res = await fetch('/api/public/overview');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data: PublicOverview = await res.json();
         setOverview(data);
+        return;
       }
+      setOverview((prev) => prev ?? FALLBACK_PUBLIC_OVERVIEW);
     } catch (err) {
       console.error('Overview load failed:', err);
+      setOverview((prev) => prev ?? FALLBACK_PUBLIC_OVERVIEW);
     } finally {
       setLoadingOverview(false);
     }
