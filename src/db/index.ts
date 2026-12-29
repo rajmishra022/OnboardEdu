@@ -8,7 +8,9 @@ declare global {
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const databaseUrl = (process.env['DATABASE_URL'] || '').trim();
+    const databaseUrl = (process.env['DATABASE_URL'] || '')
+      .trim()
+      .replace(/^['"]|['"]$/g, '');
 
     if (databaseUrl) {
       const isLocal =
@@ -44,7 +46,9 @@ export const db = drizzle(pool, { schema });
 let schemaInitPromise: Promise<void> | null = null;
 
 export async function ensureDatabaseSchema(): Promise<void> {
-  const databaseUrl = (process.env['DATABASE_URL'] || '').trim();
+  const databaseUrl = (process.env['DATABASE_URL'] || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
   if (!databaseUrl) return;
 
   if (!schemaInitPromise) {
